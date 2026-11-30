@@ -56,7 +56,8 @@
     ~/.codex/AGENTS.md: codex/AGENTS.md
     ~/.codex/hooks.json: codex/hooks.json
     ~/.codex/herdr-agent-state.sh: codex/herdr-agent-state.sh
-    ~/.codex/agents/cheap-worker.toml: codex/agents/cheap-worker.toml
+    # Agent files must be regular files; Codex refuses final-component symlinks.
+    ~/.codex/agents: codex/agents
     ~/.config/herdr/config.toml: herdr/config.toml
 
 # Codex CLI for the codex@openai-codex Claude Code plugin

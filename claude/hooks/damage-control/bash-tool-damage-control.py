@@ -283,6 +283,7 @@ def log_decision(
     unwrapped: bool = False,
     semantic_match: bool = False,
     context: Optional[str] = None,
+    permission_mode: str = "",
 ) -> None:
     """Log security decision to audit log in JSONL format.
 
@@ -333,6 +334,7 @@ def log_decision(
             "unwrapped": unwrapped,
             "semantic_match": semantic_match,
             "context": context,
+            "permission_mode": permission_mode,
         }
 
         # Write as JSONL (one JSON object per line)
@@ -536,6 +538,27 @@ def is_readonly_git_command(command: str) -> bool:
 # ============================================================================
 # GIT SEMANTIC ANALYSIS
 # ============================================================================
+
+_SSH_CMD_START = re.compile(r'^\s*(?:sudo\s+(?:-u\s+\S+\s+)?)?(?:ssh|scp|sftp)\s')
+
+
+def strip_allowed_identity_args(command: str, allowed_keys: List[str]) -> str:
+    """Remove -i KEY / -o IdentityFile=KEY args for allowlisted keys from an ssh/scp/sftp command.
+
+    Only applies when the command starts with ssh, scp or sftp. Returns the command
+    unchanged otherwise. Callers scan the returned string for zero-access paths.
+    """
+    if not allowed_keys or not _SSH_CMD_START.match(command):
+        return command
+    result = command
+    end = r'(?![A-Za-z0-9_.\-/])'  # exact key file only: not KEY.pub, not KEY/...
+    for key in allowed_keys:
+        for form in {key, os.path.expanduser(key)}:
+            k = re.escape(form)
+            result = re.sub(r'(?<=\s)-i\s*' + k + end, ' ', result)
+            result = re.sub(r'(?<=\s)-o\s*IdentityFile[=\s]\s*' + k + end, ' ', result, flags=re.IGNORECASE)
+    return result
+
 
 def analyze_git_command(command: str) -> Tuple[bool, str]:
     """Analyze git commands for dangerous operations based on semantic understanding.
@@ -1189,13 +1212,19 @@ def check_command(command: str, config: Dict[str, Any], context: Optional[str] =
     # Skip only if explicitly relaxed in context (should NEVER be relaxed for security)
     # ALSO skip for read-only git commands that just query metadata (not file contents)
     if "zeroAccessPaths" not in relaxed_checks and not is_readonly_git_command(unwrapped_cmd):
+        # Identity-key use exception: an ssh/scp/sftp command may reference an
+        # allowlisted key ONLY as its identity file (-i KEY / -o IdentityFile=KEY).
+        # Those exact argument occurrences are removed before the zero-access scan;
+        # any other mention of the key (cat, cp, .pub, a second positional arg) is
+        # still scanned and blocked.
+        zero_access_cmd = strip_allowed_identity_args(unwrapped_cmd, config.get("identityKeyUseExceptions", []))
         for path_obj in compiled_zero_access:
             if path_obj["is_glob"]:
                 # Use pre-compiled glob regex
                 glob_regex_compiled = path_obj.get("glob_regex")
                 if glob_regex_compiled:
                     try:
-                        if glob_regex_compiled.search(unwrapped_cmd):
+                        if glob_regex_compiled.search(zero_access_cmd):
                             return True, False, f"Blocked: zero-access pattern {path_obj['original']} (no operations allowed)", "zero_access_glob", was_unwrapped, False
                     except re.error:
                         continue
@@ -1220,8 +1249,8 @@ def check_command(command: str, config: Dict[str, Any], context: Optional[str] =
                         pattern_expanded = (escaped_expanded + suffix) if escaped_expanded else None
                         pattern_original = (escaped_original + suffix) if escaped_original else None
 
-                    if (pattern_expanded and re.search(pattern_expanded, unwrapped_cmd)) or \
-                       (pattern_original and re.search(pattern_original, unwrapped_cmd)):
+                    if (pattern_expanded and re.search(pattern_expanded, zero_access_cmd)) or \
+                       (pattern_original and re.search(pattern_original, zero_access_cmd)):
                         return True, False, f"Blocked: zero-access path {path_obj['original']} (no operations allowed)", "zero_access_literal", was_unwrapped, False
 
     # 3. Check for modifications to read-only paths (reads allowed)
@@ -1282,8 +1311,26 @@ def main() -> None:
     # Check the command with context awareness (uses compiled config)
     is_blocked, should_ask, reason, pattern_matched, was_unwrapped, semantic_match = check_command(command, config, context=context)
 
+    # Under --dangerously-skip-permissions the user has opted out of prompts.
+    # Since Claude Code 2.1.170 hook "ask" decisions prompt even in bypass mode,
+    # so downgrade ask -> allow here and keep the audit trail. Hard blocks still apply.
+    # Set DAMAGE_CONTROL_ASK_IN_BYPASS=1 to restore prompting in bypass mode.
+    # Rules flagged `always_ask: true` in patterns.yaml keep prompting in bypass mode.
+    permission_mode = input_data.get("permission_mode", "")
+    ask_suppressed = False
+    always_ask = False
+    if pattern_matched.startswith("yaml_pattern_"):
+        try:
+            idx = int(pattern_matched.rsplit("_", 1)[1])
+            always_ask = bool(config.get("bashToolPatterns_compiled", [])[idx].get("always_ask", False))
+        except (ValueError, IndexError, AttributeError):
+            always_ask = False
+    if should_ask and permission_mode == "bypassPermissions" and not always_ask and os.getenv("DAMAGE_CONTROL_ASK_IN_BYPASS") != "1":
+        should_ask = False
+        ask_suppressed = True
+
     # Log the decision with all metadata
-    decision = "blocked" if is_blocked else ("ask" if should_ask else "allowed")
+    decision = "blocked" if is_blocked else ("ask" if should_ask else ("ask-suppressed-bypass" if ask_suppressed else "allowed"))
     log_decision(
         tool_name=tool_name,
         command=command,
@@ -1293,6 +1340,7 @@ def main() -> None:
         unwrapped=was_unwrapped,
         semantic_match=semantic_match,
         context=context,
+        permission_mode=permission_mode,
     )
 
     # Spawn log rotation (fire-and-forget)

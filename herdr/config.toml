@@ -103,3 +103,6 @@ height = "80%"
 # command = "lazygit"
 # width = "90%"
 # height = "90%"
+
+[experimental]
+pane_history = true

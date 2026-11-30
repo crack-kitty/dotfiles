@@ -1,10 +1,12 @@
-model = "gpt-6-astra"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 plan_mode_reasoning_effort = "high"
 
 [features]
 hooks = true
-multi_agent = true
+
+[agents]
+enabled = true
 
 [projects."/home/dave/appdev/miletrack"]
 trust_level = "trusted"
@@ -54,6 +56,9 @@ trust_level = "trusted"
 [projects."/home/dave/bench/runs/codex_luna_low/n8n_02_edit_workflow"]
 trust_level = "trusted"
 
+[projects."/home/dave/appdev/pour"]
+trust_level = "trusted"
+
 [tui]
 animations = false
 status_line = [
@@ -68,11 +73,14 @@ screen_reader_detection_done = true
 "gpt-5.5" = 4
 "gpt-5.6-sol" = 4
 gpt-6-astra = 4
-"gpt-6.1-sol" = 1
+"gpt-6.1-sol" = 4
 
 [mcp_servers.n8n]
-url = "https://n8n-mcp.ckcompute.xyz/mcp"
-bearer_token_env_var = "N8N_MCP_TOKEN"
+command = "/usr/bin/python3"
+args = ["/home/dave/.dotfiles/codex/n8n-mcp-bridge/client_bridge.py"]
+env_vars = ["N8N_MCP_TOKEN"]
+startup_timeout_sec = 30.0
+tool_timeout_sec = 120.0
 
 [mcp_servers.homeassistant]
 url = "http://192.168.22.50:8123/api/mcp"
@@ -81,6 +89,21 @@ bearer_token_env_var = "HOMEASSISTANT_TOKEN"
 [mcp_servers.openbrain]
 url = "https://openbrain.ckcompute.xyz/mcp"
 bearer_token_env_var = "OPENBRAIN_MCP_ACCESS_KEY"
+
+[mcp_servers.openbrain.tools.boot]
+approval_mode = "approve"
+
+[mcp_servers.openbrain.tools.search]
+approval_mode = "approve"
+
+[mcp_servers.openbrain.tools.recall]
+approval_mode = "approve"
+
+[mcp_servers.openbrain.tools.capture]
+approval_mode = "approve"
+
+[mcp_servers.monarch]
+url = "https://api.monarch.com/mcp"
 
 [plugins."google-drive@openai-curated"]
 enabled = true

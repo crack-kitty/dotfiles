@@ -5,5 +5,5 @@ Handle narrow delegated tasks with concise reporting.
 Prefer exploration, simple mechanical edits, and low-risk checks.
 Do not expand scope; return a compact summary with file references and any blockers.
 """
-model = "gpt-5.4-mini"
+model = "gpt-6-luna"
 model_reasoning_effort = "low"

@@ -83,3 +83,8 @@ claude/.specstory/
 # Python cache
 claude/**/__pycache__/
 claude/**/*.pyc
+
+# Runtime state and synced managed skills
+**/__pycache__/
+claude/state/
+claude/skills/synced/

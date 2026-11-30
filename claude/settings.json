@@ -57,5 +57,6 @@
   },
   "skipDangerousModePermissionPrompt": true,
   "remoteControlAtStartup": false,
-  "model": "opus[1m]"
+  "model": "opus[1m]",
+  "feedbackSurveyRate": 0
 }

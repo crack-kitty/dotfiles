@@ -1,3 +1,22 @@
+## 2026-11-01: Shared homelab login identity
+
+**Changed:** Added the shared `aibot` SSH identity policy for eight configured homelab hosts, key location and failure handling, sudo/shared-workspace guidance, and Home Assistant's persistent SSH add-on account. Added Dave's preference for questions and copyable commands in the main chat. Regenerated both clients' shared instructions; `CLAUDE.md` already imports the generated policy.
+
+**Why:** Distinguish bot sessions from Dave's personal login while retaining equivalent administrative access and shared editing.
+
+**Files:** `agent-instructions/shared.md`, `codex/AGENTS.md`, `claude/shared-agent-policy.md`, `claude/CHANGELOG.md`.
+
+## 2026-10-21: damage-control honors bypass mode; false-positive de-noise, round 2
+
+**Changed:**
+- `hooks/damage-control/bash-tool-damage-control.py`: when the hook input carries `permission_mode: bypassPermissions`, an `ask` verdict is downgraded to allow and logged as `ask-suppressed-bypass` (new `permission_mode` field in the JSONL log). Hard blocks are unchanged. `DAMAGE_CONTROL_ASK_IN_BYPASS=1` restores prompting.
+- `hooks/damage-control/bash-tool-damage-control.py` + `patterns.yaml`: new per-rule flag `always_ask: true` keeps a rule prompting even in bypass mode. Applied to recursive rm (`rm -r/-R/-rf/-fr/--recursive`, including inside ssh/`cd &&` chains). The old combined rm rule was split: recursive rm is always-ask; force-only `rm -f` and plain `rm file` ask in default mode and are allowed under bypass. Dave's call 2026-10-21: "ask 100% of the time for rm -rf; everything is backed up nightly, we can live a little dangerously."
+- `hooks/damage-control/patterns.yaml`: DNS-exfil rule (`dig|nslookup|host`) now anchored to command position and handles `$(...)` in the hostname; "sensitive file piped" rule now requires the secret file as `cat`'s own argument and a pipe into a network or encoding tool
+
+**Why:** Since Claude Code 2.1.170, hook `ask` decisions prompt even under `--dangerously-skip-permissions`, which Dave runs permanently and expects to be prompt-free (it was for the ten months before June). The hook now restores that contract itself instead of depending on the CLI. The two regex rules also fired on ordinary chained read-only commands and on a heredoc writing prose that mentioned the rules. Verified by replaying the flagged commands, eleven attack shapes and hard-block shapes through the hook in both modes: legitimate commands allowed, attacks still ask in default mode, hard blocks (`rm -rf /`, `printenv | nc`, `dd of=/dev/sda`) block in both modes; live hook input confirmed to carry `permission_mode`. Built-in `--test-suite all` has no fixtures file and does not run (pre-existing). Known pre-existing gap: `curl … | bash` is allowed in both modes.
+
+**Files:** ~/.dotfiles/claude/hooks/damage-control/bash-tool-damage-control.py, ~/.dotfiles/claude/hooks/damage-control/patterns.yaml, ~/.dotfiles/claude/CHANGELOG.md
+
 ## 2026-09-29: Home-directory CLAUDE.md
 
 **Added:**
@@ -176,3 +195,32 @@
 **Why:** The Herdr config was unmanaged and would not survive a rebuild, and the skill was only visible to Claude Code, so Codex could not delegate. F-keys rather than `ctrl+<letter>` because Herdr intercepts direct bindings before the pane sees them and the shell and agent TUIs already claim nearly every control chord. The `SessionStart` hook had been absent from the committed settings, so the settings guard reverted it on every install; without it Claude panes do not resume their native conversations after a server restart.
 
 **Files:** ~/.dotfiles/herdr/config.toml, ~/.dotfiles/install.conf.yaml, ~/.dotfiles/claude/settings.json, ~/.dotfiles/claude/CHANGELOG.md
+
+## 2026-11-03
+
+- Set `feedbackSurveyRate` to 0 in `claude/settings.json`
+
+**Why:** Dave found the "How is Claude doing this session?" survey annoying and asked for it to stop.
+
+**Files:** ~/.dotfiles/claude/settings.json, ~/.dotfiles/claude/CHANGELOG.md
+
+## 2026-11-08
+
+- Added `identityKeyUseExceptions` to the damage-control hook: an `ssh`/`scp`/`sftp` command may pass `~/.ssh/aibot_ed25519` as its identity file (`-i KEY` or `-o IdentityFile=KEY`). All other references to the key, and the rest of `~/.ssh/`, remain blocked.
+
+**Why:** The zero-access rule on `~/.ssh/` blocked the shared `aibot` key outright, so agents could not use the homelab login the shared policy requires. Verified with 14 allow/block cases (cat, cp, `.pub`, chained commands, piped input and copying the key all still blocked) and a live `aibot@192.168.60.38` login.
+
+**Files:** ~/.dotfiles/claude/hooks/damage-control/bash-tool-damage-control.py, ~/.dotfiles/claude/hooks/damage-control/patterns.yaml, ~/.dotfiles/claude/CHANGELOG.md
+
+## 2026-11-14 — Spotify playlists must land in Dave's library
+
+- Added a Dave's-defaults rule to `agent-instructions/shared.md` (rendered into `claude/shared-agent-policy.md` and `codex/AGENTS.md`): playlists created for Dave must be saved to his library and verified `SAVED`.
+- Why: a Codex-created connector playlist (2026-11-13) was Spotify-owned and `NOT_SAVED`, so it didn't appear in the Spotify app.
+
+## 2026-11-29
+
+- Restored `feedbackSurveyRate: 0` in `claude/settings.json` (the 2026-11-03 change was never committed, so the settings guard reverted it).
+- Codex `config.toml`: replaced deprecated `[features].multi_agent` with `[agents].enabled = true`.
+- `.gitignore`: ignore `claude/state/`, `claude/skills/synced/`, and all `__pycache__/`.
+
+**Files:** ~/.dotfiles/claude/settings.json, ~/.dotfiles/codex/config.toml, ~/.dotfiles/.gitignore, ~/.dotfiles/claude/CHANGELOG.md
