@@ -1,3 +1,16 @@
+## 2026-12-18: Compaction summaries saved to OpenBrain
+
+**Added:**
+- `hooks/compact-to-openbrain.sh`, wired to the `PostCompact` event (`manual|auto`) in `settings.json`. It writes the hook input to `~/.local/state/claude-compact/` first, runs the summary through gitleaks plus the script's own secret/PII catcher (emails, phone numbers, SSNs, Luhn-valid card numbers, street addresses, dates of birth, private keys, URL credentials, bearer tokens, JWTs, password/secret/token/key values, unlabeled high-entropy strings) and replaces findings with `[REDACTED:<rule>]` (a rescan by either scanner that still matches blocks the send; `gitleaks:allow` markers in the text are neutralized), splits it on line boundaries into parts of at most 400 words, and saves each part as a `fact` tagged `session-summary`, `compaction` with headline "Session summary: compaction <date time> part X of Y". Failed sends stay queued and are retried on the next compaction or with `--flush`; duplicate warnings and write-gate refusals move to `rejected/` and are logged as not saved. `--status` shows queue counts and recent log lines. The script always exits 0.
+- Runtime files live outside the repo, mode 700/600: `config` (OpenBrain URL plus the path of the file that holds `OPENBRAIN_MCP_ACCESS_KEY`; the env var wins), `projects.conf` (folder-to-project mapping with a `*` catch-all; names must already exist in OpenBrain, and the script never creates a project), optional `catcher-allow` (exact random-looking ids the high-entropy rule may keep), queue, sent, rejected, and `hook.log`.
+- `agent-instructions/shared.md`: agents save key decisions, completed work, and next steps to OpenBrain at each milestone of a long session. Regenerated `codex/AGENTS.md` and `claude/shared-agent-policy.md`.
+
+**Why:** Compaction summaries were lost when a session ended. They are now searchable across agents.
+
+**Other machines:** after `git pull`, create `~/.local/state/claude-compact/config` and `projects.conf`, and make the access key available. Without them the hook queues summaries locally and exits cleanly. Windows (`settings.windows.json`) is not wired.
+
+**Files:** ~/.dotfiles/claude/hooks/compact-to-openbrain.sh, ~/.dotfiles/claude/settings.json, ~/.dotfiles/agent-instructions/shared.md, ~/.dotfiles/codex/AGENTS.md, ~/.dotfiles/claude/shared-agent-policy.md, ~/.dotfiles/claude/CHANGELOG.md
+
 ## 2026-11-01: Shared homelab login identity
 
 **Changed:** Added the shared `aibot` SSH identity policy for eight configured homelab hosts, key location and failure handling, sudo/shared-workspace guidance, and Home Assistant's persistent SSH add-on account. Added Dave's preference for questions and copyable commands in the main chat. Regenerated both clients' shared instructions; `CLAUDE.md` already imports the generated policy.

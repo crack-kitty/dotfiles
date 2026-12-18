@@ -29,6 +29,18 @@
           }
         ]
       }
+    ],
+    "PostCompact": [
+      {
+        "matcher": "manual|auto",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.claude/hooks/compact-to-openbrain.sh\"",
+            "timeout": 120
+          }
+        ]
+      }
     ]
   },
   "statusLine": {
