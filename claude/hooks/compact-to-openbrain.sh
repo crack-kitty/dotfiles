@@ -546,13 +546,13 @@ for path in queue:
             elif result.get("duplicate") and part.get("attempted_before"):
                 dup = result["duplicate"]
                 part["status"] = "saved"
-                part["ref_id"] = dup.get("id") if isinstance(dup, dict) else str(dup)
+                part["ref_id"] = (dup.get("ref_id") or dup.get("id")) if isinstance(dup, dict) else str(dup)
                 log(f"{item['id']} part {n}/{len(plan['parts'])} was saved by an earlier "
                     f"interrupted attempt ({part['ref_id']}); verify it if unsure")
             elif result.get("duplicate"):
                 dup = result["duplicate"]
                 part["status"] = "duplicate"
-                part["duplicate_of"] = dup.get("id") if isinstance(dup, dict) else str(dup)
+                part["duplicate_of"] = (dup.get("ref_id") or dup.get("id")) if isinstance(dup, dict) else str(dup)
                 log(f"{item['id']} part {n}/{len(plan['parts'])} DUPLICATE warning: NOT saved "
                     f"(matches {part['duplicate_of']})")
             else:

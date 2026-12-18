@@ -1,3 +1,7 @@
+## 2026-12-18: Compaction hook names the entry a duplicate matched
+
+**Fixed:** `hooks/compact-to-openbrain.sh` read the duplicate's id from the wrong field (`id` instead of OpenBrain's `ref_id`), so the log said "matches None". The first real `/compact` exposed it, together with a server-side problem: OpenBrain's duplicate check treated parts of the same summary as duplicates of each other because they share a headline. That part is fixed in the OpenBrain server, which now exempts "part N of M" siblings from the duplicate check.
+
 ## 2026-12-18: Shared secret/PII scanner for every agent and every push
 
 **Added:**
