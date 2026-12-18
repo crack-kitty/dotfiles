@@ -12,10 +12,10 @@
 #
 # Before sending, each summary goes through two scanners and every finding is
 # replaced with [REDACTED:<rule>]: gitleaks (vendor token formats) and this
-# script's own catcher (emails, phone numbers, SSNs, Luhn-valid card numbers,
-# street addresses, dates of birth, private keys, URL credentials, bearer
-# tokens, JWTs, password/secret/token/key values, and unlabeled high-entropy
-# strings). If gitleaks is missing or fails, or a rescan by either scanner
+# shared secret/PII catcher in scripts/pii_scan.py (emails, phone numbers,
+# SSNs, card numbers, street addresses, dates of birth, private keys, URL
+# credentials, bearer tokens, JWTs, password/secret/token/key values, and
+# unlabeled high-entropy strings). If gitleaks is missing or fails, or a rescan by either scanner
 # still matches, the item is not sent. Long summaries are split on
 # line boundaries into parts that fit OpenBrain's 400-word body limit; the
 # script checks that the parts add up to every word of the summary, so it
@@ -66,6 +66,10 @@ command -v python3 >/dev/null 2>&1 || {
   exit 0
 }
 
+# Shared scanner lives in the dotfiles repo next to this hook's real location.
+hook_real="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
+scanner_dir="$(cd "$(dirname "$hook_real")/../../scripts" 2>/dev/null && pwd || echo "")"
+
 timeout_bin="$(command -v timeout 2>/dev/null || true)"
 runner=(python3 -I -c)
 [[ -n "$timeout_bin" ]] && runner=("$timeout_bin" --kill-after=5s 100s python3 -I -c)
@@ -85,7 +89,7 @@ import time
 import urllib.error
 import urllib.request
 
-STATE, MODE = sys.argv[1], sys.argv[2]
+STATE, MODE, SCANNER_DIR = sys.argv[1], sys.argv[2], sys.argv[3]
 LOG = os.path.join(STATE, "hook.log")
 BODY_MAX_WORDS = 400
 HTTP_TIMEOUT = 15
@@ -363,73 +367,15 @@ def scan(text):
     return findings or []
 
 
-# Our own catcher. gitleaks only knows vendor token formats; these rules cover
-# personal data and generic credentials it misses. Each rule is
-# (label, compiled regex, group to replace or 0 for the whole match).
-_SECRET_WORDS = (
-    r"pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
-    r"private[_-]?key|client[_-]?secret|auth(?:orization)?|credentials?|session[_-]?key|"
-    r"signing[_-]?key|encryption[_-]?key|pin|otp|mfa[_-]?code|recovery[_-]?code"
-)
-CATCHER_RULES = [
-    ("private-key", re.compile(
-        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)",
-        re.S), 0),
-    ("url-credentials", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s:/@]+:([^\s@/]+)@", re.I), 1),
-    ("bearer-token", re.compile(r"\b(?:bearer|basic|token)\s+([A-Za-z0-9._~+/=-]{12,})", re.I), 1),
-    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), 0),
-    ("credential-value", re.compile(
-        r"(?i)\b(?:[a-z0-9]+[_-])*(?:" + _SECRET_WORDS + r")(?:[_-][a-z0-9]+)*\b[\"']?"
-        r"\s*(?:=|:|=>)\s*[\"'`]?([^\s\"'`,;)}\]]{4,})"), 1),
-    # prose form ("the password is X"): value must not be a plain word
-    ("credential-value", re.compile(
-        r"(?i)\b(?:" + _SECRET_WORDS + r")\s+(?:is|was|=)\s+[\"'`]?"
-        r"((?=[^\s\"'`]*[^A-Za-z\s\"'`.,;:!?)])[^\s\"'`,;)}\]]{4,})"), 1),
-    ("email", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), 0),
-    ("ssn", re.compile(r"\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b"), 0),
-    ("phone", re.compile(
-        r"(?<![\w.-])(?:\+?1[\s.-]?)?\(?[2-9]\d{2}\)?[\s.-]\d{3}[\s.-]\d{4}(?![\w-])"), 0),
-    ("street-address", re.compile(
-        r"\b\d{1,6}\s+(?:[NSEW]\.?\s+)?(?:[A-Z][a-z]+\s+){1,3}"
-        r"(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|"
-        r"Place|Pl|Terrace|Ter|Circle|Cir|Parkway|Pkwy|Highway|Hwy)\b\.?"
-        r"(?:,?\s+(?:Apt|Suite|Unit|#)\s*[\w-]+)?"), 0),
-    ("dob", re.compile(r"(?i)\b(?:dob|date of birth|born(?: on)?)\s*[:=]?\s*([0-9][0-9/.-]{5,9}[0-9])"), 1),
-]
-CARD_CANDIDATE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
-TOKEN_CANDIDATE = re.compile(r"[A-Za-z0-9_+=-]{20,}")
-# base64 secrets can contain "/"; paths are excluded by the no-"." class,
-# the no-leading-"/" lookbehind, and the mixed-case/digit/entropy test.
-SLASH_TOKEN_CANDIDATE = re.compile(r"(?<![\w/.~-])[A-Za-z0-9+=_-]+(?:/[A-Za-z0-9+=_-]+)+(?![\w/.])")
-PLACEHOLDER = re.compile(r"\[REDACTED:[a-z-]+\]")
-
-
-def _luhn(digits):
-    total, alt = 0, False
-    for ch in reversed(digits):
-        d = int(ch)
-        if alt:
-            d = d * 2 - 9 if d > 4 else d * 2
-        total += d
-        alt = not alt
-    return total % 10 == 0
-
-
-def _entropy(value):
-    import math
-    counts = {c: value.count(c) for c in set(value)}
-    return -sum(n / len(value) * math.log2(n / len(value)) for n in counts.values())
-
-
-def _looks_random(token):
-    """A long mixed-case alphanumeric run with high entropy: an unlabeled key."""
-    if re.fullmatch(r"[0-9a-fA-F-]+", token):  # uuids, git shas, hashes
-        return False
-    if not (re.search(r"[a-z]", token) and re.search(r"[A-Z]", token)):
-        return False
-    if len(re.findall(r"\d", token)) < 2:
-        return False
-    return _entropy(token) >= 3.8
+# The secret/PII catcher is shared with every agent and the dotfiles git
+# hooks: scripts/pii_scan.py in this repo (on PATH as pii-scan).
+pii_scan = None
+if os.path.isabs(SCANNER_DIR) and os.path.isfile(os.path.join(SCANNER_DIR, "pii_scan.py")):
+    try:
+        sys.path.insert(0, SCANNER_DIR)  # absolute path only: never the project cwd
+        import pii_scan
+    except Exception:
+        pii_scan = None
 
 
 def _allowlist():
@@ -445,44 +391,15 @@ ALLOWED = _allowlist()
 
 
 def catcher_findings(text):
-    """Return [(start, end, label)] spans our own rules want redacted."""
-    spans = []
-    for label, rx, group in CATCHER_RULES:
-        for m in rx.finditer(text):
-            g = group if m.lastindex and group else 0
-            value = m.group(g)
-            if value and not PLACEHOLDER.fullmatch(value) and "REDACTED" not in value:
-                spans.append((m.start(g), m.end(g), label))
-    for m in CARD_CANDIDATE.finditer(text):
-        digits = re.sub(r"\D", "", m.group(0))
-        if 13 <= len(digits) <= 19 and _luhn(digits) and len(set(digits)) > 1:
-            spans.append((m.start(), m.end(), "card-number"))
-    for m in TOKEN_CANDIDATE.finditer(text):
-        if m.group(0) not in ALLOWED and _looks_random(m.group(0)):
-            spans.append((m.start(), m.end(), "high-entropy"))
-    for m in SLASH_TOKEN_CANDIDATE.finditer(text):
-        token = m.group(0)
-        segments = token.split("/")
-        if any(re.fullmatch(r"[a-z0-9_-]*[a-z]{2}[a-z0-9_-]*", seg) for seg in segments):
-            continue  # an all-lowercase segment means a path, not a key
-        if (len(token) >= 30 and re.search(r"[a-z]", token) and re.search(r"[A-Z]", token)
-                and re.search(r"\d", token) and _entropy(token) >= 4.0):
-            spans.append((m.start(), m.end(), "high-entropy"))
-    return spans
+    if pii_scan is None:
+        raise Hold("pii_scan.py not found; not sending unscanned text")
+    return pii_scan.find(text, ALLOWED)
 
 
 def catcher_redact(text):
-    spans = sorted(catcher_findings(text), key=lambda s: (s[0], -s[1]))
-    merged = []
-    for start, end, label in spans:
-        if merged and start < merged[-1][1]:
-            prev = merged[-1]
-            merged[-1] = (prev[0], max(prev[1], end), prev[2])
-        else:
-            merged.append((start, end, label))
-    for start, end, label in reversed(merged):
-        text = text[:start] + f"[REDACTED:{label}]" + text[end:]
-    return text, len(merged)
+    if pii_scan is None:
+        raise Hold("pii_scan.py not found; not sending unscanned text")
+    return pii_scan.redact(text, ALLOWED)
 
 
 def redact(text):
@@ -670,6 +587,6 @@ for path in queue:
             shutil.move(path, os.path.join(STATE, "rejected", os.path.basename(path)))
         log(f"{os.path.basename(path)} not processed: unexpected {type(exc).__name__}")
 PY
-)" "$STATE" "$mode" 2>> "$STATE/hook.log"
+)" "$STATE" "$mode" "$scanner_dir" 2>> "$STATE/hook.log"
 
 exit 0

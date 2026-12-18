@@ -1,0 +1,3 @@
+# Exact values pii-scan may ignore in this repo (not secrets; reviewed in git)
+env-fixture
+40036303+crack-kitty@users.noreply.github.com

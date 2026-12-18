@@ -56,6 +56,10 @@
     ~/.codex/AGENTS.md: codex/AGENTS.md
     ~/.codex/hooks.json: codex/hooks.json
     ~/.codex/herdr-agent-state.sh: codex/herdr-agent-state.sh
+    # Shared secret/PII scanner for every agent (Claude Code, Codex, Hermes)
+    ~/.local/bin/pii-scan:
+      path: scripts/pii_scan.py
+      create: true
     # Agent files must be regular files; Codex refuses final-component symlinks.
     ~/.codex/agents: codex/agents
     ~/.config/herdr/config.toml: herdr/config.toml

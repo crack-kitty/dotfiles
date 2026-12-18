@@ -42,6 +42,13 @@ Codex runtime paths.
   wrapper backstop. After a successful receipt attempt, the hook detaches a
   serialized `dashboard reconcile-sessions` pass so Codex can enrich the same
   fact without delaying either agent's stop hook.
+- `scripts/pii_scan.py` (linked to `~/.local/bin/pii-scan`) is the shared
+  secret/PII scanner for every agent. It catches personal data and generic
+  secrets that gitleaks has no rule for. The versioned `githooks/pre-commit`
+  and `githooks/pre-push` run gitleaks and `pii-scan` on what is committed and
+  pushed; `.github/workflows/secret-scan.yml` re-runs both on GitHub for every
+  push. Exact non-sensitive values go in `.pii-allow`. Tests:
+  `python3 scripts/test_pii_scan.py`.
 - `openskills` is a private submodule. Keep private package source there; the
   public repository stores only the submodule pointer and integration wiring.
 - Generated Claude runtime state (sessions, cache, debug logs, tasks, telemetry,

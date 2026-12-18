@@ -1,3 +1,18 @@
+## 2026-12-18: Shared secret/PII scanner for every agent and every push
+
+**Added:**
+- `scripts/pii_scan.py`, linked to `~/.local/bin/pii-scan` by install.conf.yaml: one scanner for Claude Code, Codex, Hermes, and the git hooks. Catches emails, phone numbers, SSNs, Luhn-valid card numbers, street addresses, dates of birth, private key blocks, credentials in URLs, bearer tokens, JWTs, password/secret/token/key values, and unlabeled high-entropy strings. `--redact` cleans text; `--git-staged` / `--git-range` scan added lines. Findings print masked. Exact non-sensitive values go in `.pii-allow` (repo) or `~/.config/pii-scan/allow` (machine). Tests: `scripts/test_pii_scan.py` (fixtures base32-encoded so the file passes both scanners).
+- `githooks/pre-commit` now runs `pii-scan --git-staged` after gitleaks. New `githooks/pre-push` runs gitleaks and `pii-scan` over every commit being pushed, so commits made with skipped hooks are still caught before they leave the machine.
+- `.github/workflows/secret-scan.yml`: the same two scans on GitHub for every push and pull request, as a backstop for pushes that skip local hooks. No third-party actions; gitleaks 8.30.1 pinned by sha256.
+- `hooks/damage-control`: hard blocks (not asks, so bypass mode cannot wave them through) on `--no-verify` for commit/push/merge/rebase/am/cherry-pick/revert/pull, `git commit -n`, and `core.hooksPath` overrides other than `githooks`. New per-rule flag `never_relaxed: true` keeps a rule active in relaxed contexts such as commit messages.
+- `agent-instructions/shared.md`: run `pii-scan` before committing, pushing, or saving to shared stores; never bypass git hooks. Regenerated `codex/AGENTS.md` and `claude/shared-agent-policy.md`. The same rule was added to Hermes's `~/.hermes/SOUL.md` (outside this repo; backup `SOUL.md.bak-pii-scan-20261218`).
+
+**Changed:** `hooks/compact-to-openbrain.sh` imports the shared scanner instead of carrying its own copy, from an absolute path only (never the session's working directory).
+
+**Why:** gitleaks only knows vendor token formats. Dave's rule: anything that misses personal data or generic secrets needs our own catcher, and it must cover every agent that can push this public repo. Verified: 21 must-catch and 20 must-keep cases, a scan of the two unpushed commits (clean), a throwaway clone where pre-commit blocked a leak and pre-push blocked the same leak after a skipped-hook commit, and 18 damage-control block/allow cases.
+
+**Files:** ~/.dotfiles/scripts/pii_scan.py, ~/.dotfiles/scripts/test_pii_scan.py, ~/.dotfiles/.pii-allow, ~/.dotfiles/githooks/pre-commit, ~/.dotfiles/githooks/pre-push, ~/.dotfiles/.github/workflows/secret-scan.yml, ~/.dotfiles/claude/hooks/damage-control/patterns.yaml, ~/.dotfiles/claude/hooks/damage-control/bash-tool-damage-control.py, ~/.dotfiles/claude/hooks/compact-to-openbrain.sh, ~/.dotfiles/install.conf.yaml, ~/.dotfiles/agent-instructions/shared.md, ~/.dotfiles/codex/AGENTS.md, ~/.dotfiles/claude/shared-agent-policy.md, ~/.dotfiles/README.md, ~/.dotfiles/claude/CHANGELOG.md
+
 ## 2026-12-18: Compaction summaries saved to OpenBrain
 
 **Added:**

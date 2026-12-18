@@ -1180,8 +1180,13 @@ def check_command(command: str, config: Dict[str, Any], context: Optional[str] =
 
     # 1. Check against patterns from YAML (may block or ask)
     # Skip if bashToolPatterns is relaxed in this context (e.g., documentation)
-    if "bashToolPatterns" not in relaxed_checks:
+    # Rules flagged `never_relaxed: true` apply in every context (e.g. a commit
+    # message context must not let `git commit -m x --no-verify` through).
+    patterns_relaxed = "bashToolPatterns" in relaxed_checks
+    if True:
         for idx, item in enumerate(compiled_patterns):
+            if patterns_relaxed and not item.get("never_relaxed", False):
+                continue
             compiled_regex = item.get("compiled")
             reason = item.get("reason", "Blocked by pattern")
             should_ask = item.get("ask", False)

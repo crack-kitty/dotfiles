@@ -25,3 +25,7 @@ if [ -f "$renderer" ]; then
 fi
 
 "$GITLEAKS" protect --staged --redact --no-banner --source "$repo_root"
+
+# Shared secret/PII catcher (emails, phones, SSNs, cards, addresses, passwords,
+# keys gitleaks has no rule for). Scans only lines this commit adds.
+python3 -I "$repo_root/scripts/pii_scan.py" --git-staged

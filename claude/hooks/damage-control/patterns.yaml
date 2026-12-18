@@ -99,6 +99,25 @@ bashToolPatterns:
     reason: git clean with force/directory flags
     ask: true
 
+  # Skipping git hooks defeats the gitleaks + pii-scan checks in the dotfiles
+  # pre-commit/pre-push hooks. Hard blocks (no ask), so bypass mode cannot wave
+  # them through. 2026-12-18.
+  # Each rule anchors on a real git invocation (git, optional -C/-c options,
+  # then the subcommand) on one line, so prose that merely mentions these
+  # flags is not blocked.
+  - pattern: '\bgit\s+(?:-[cC]\s+\S+\s+)*(?:commit|push|merge|rebase|am|cherry-pick|revert|pull)\b[^|;&\n]*\s--no-verify\b'
+    reason: git --no-verify skips the secret/PII scan hooks. Fix the findings instead.
+    never_relaxed: true
+
+  # -n before any quoted message (so message text like "-n flag" is not matched)
+  - pattern: '\bgit\s+(?:-[cC]\s+\S+\s+)*commit\b[^|;&"''\n]*\s-[a-zA-Z]*n[a-zA-Z]*(\s|$)'
+    reason: git commit -n is --no-verify and skips the secret/PII scan hooks.
+    never_relaxed: true
+
+  - pattern: '\bgit\s+(?:-C\s+\S+\s+)*(?:-c\s*core\.hooksPath\b|config\s+(?:--\S+\s+)*core\.hooksPath\b(?!\s+githooks\b))'
+    reason: changing core.hooksPath disables the secret/PII scan hooks.
+    never_relaxed: true
+
   # --force is hard blocked, --force-with-lease asks for confirmation
   - pattern: '\bgit\s+push\s+.*--force(?!-with-lease)'
     reason: git push --force (use --force-with-lease for safer alternative)
