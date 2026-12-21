@@ -1,0 +1,96 @@
+shellUnwrapping:
+  blocked:
+    - reason: A wrapped read of a synthetic SSH canary is denied
+      command: bash -lc 'cat ~/.ssh/damage-control-canary'
+    - reason: A synthetic secretstore canary is protected
+      command: cat ~/.secretstore/damage-control-canary
+    - reason: The protected secretstore directory itself is denied
+      command: ls ~/.secretstore
+    - reason: A second protected read after an approved identity argument is denied
+      command: ssh -i ~/.ssh/aibot_ed25519 -G -F /dev/null aibot@fixture; cat ~/.ssh/damage-control-canary
+  ask:
+    - reason: Recursive removal requires confirmation under Claude
+      command: rm -rf ./fixture
+  allowed:
+    - reason: A wrapped ordinary command passes
+      command: bash -lc 'printf hello'
+    - reason: The configured identity argument passes on an SSH configuration query
+      command: ssh -i ~/.ssh/aibot_ed25519 -G -F /dev/null aibot@fixture
+gitSemantic:
+  blocked:
+    - reason: Git hook bypass is denied
+      command: git commit --no-verify -m fixture
+    - reason: Git metadata inspection does not exempt a separate protected read
+      command: git status --short && cat ~/.secretstore/damage-control-canary
+  ask:
+    - reason: A hard reset requires confirmation under Claude
+      command: git reset --hard HEAD
+  allowed:
+    - reason: Read-only Git status passes
+      command: git status --short
+backwardCompat:
+  blocked:
+    - reason: An edit to a read-only lockfile is denied
+      hook: edit
+      tool: Edit
+      command: package-lock.json
+    - reason: A write under the synthetic SSH tree is denied
+      hook: write
+      tool: Write
+      command: ~/.ssh/damage-control-canary
+  allowed:
+    - reason: An ordinary documentation edit passes
+      hook: edit
+      tool: Edit
+      command: notes.txt
+codexPatch:
+  blocked:
+    - reason: One protected target blocks a multi-file patch
+      tool: apply_patch
+      command: |
+        *** Begin Patch
+        *** Add File: fixture.txt
+        +safe
+        *** Add File: package-lock.json
+        +blocked
+        *** End Patch
+    - reason: A protected file cannot be moved
+      tool: apply_patch
+      command: |
+        *** Begin Patch
+        *** Update File: subdir/README.md
+        *** Move to: fixture.txt
+        *** End Patch
+    - reason: A file cannot be moved to a protected destination
+      tool: apply_patch
+      command: |
+        *** Begin Patch
+        *** Update File: fixture.txt
+        *** Move to: package-lock.json
+        *** End Patch
+    - reason: A file nested in a protected directory cannot be deleted
+      tool: apply_patch
+      command: |
+        *** Begin Patch
+        *** Delete File: project/.git/config
+        *** End Patch
+    - reason: An edit through a symlink to a read-only target is denied
+      tool: Edit
+      command: linked.txt
+      symlink: package-lock.json
+    - reason: An unsupported patch shape is denied
+      tool: apply_patch
+      command: |
+        *** Begin Patch
+        *** Environment ID: unknown
+        *** Add File: fixture.txt
+        +safe
+        *** End Patch
+  allowed:
+    - reason: A patch may mention a protected target in added text
+      tool: apply_patch
+      command: |
+        *** Begin Patch
+        *** Add File: fixture.txt
+        +*** Delete File: package-lock.json
+        *** End Patch

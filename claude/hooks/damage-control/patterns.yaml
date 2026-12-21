@@ -1020,6 +1020,8 @@ bashToolPatterns:
 # Enforced by: Bash, Edit, Write tools
 # Supports glob patterns: *.pem, *-credentials.json
 zeroAccessPaths:
+  - "~/.secretstore/"
+
   # ---------------------------------------------------------------------------
   # SSH KEYS AND CONFIG
   # ---------------------------------------------------------------------------
@@ -1214,9 +1216,8 @@ zeroAccessPaths:
 # ---------------------------------------------------------------------------
 # IDENTITY KEY USE EXCEPTIONS - narrow carve-out from zeroAccessPaths
 # ---------------------------------------------------------------------------
-# A command starting with ssh/scp/sftp may pass these keys ONLY as its identity
-# file (-i KEY or -o IdentityFile=KEY). Any other reference (cat, cp, KEY.pub,
-# scp'ing the key itself) is still blocked by zeroAccessPaths.
+# A command starting with ssh/scp/sftp may pass a listed key as its first
+# argument pair (-i KEY). The zero-access scan still checks all remaining arguments.
 # aibot = shared homelab agent login (Dave, 2026-11-08).
 identityKeyUseExceptions:
   - "~/.ssh/aibot_ed25519"
@@ -1228,6 +1229,25 @@ identityKeyUseExceptions:
 # Enforced by: Bash, Edit, Write tools
 # Supports glob patterns: *.lock, *.min.js
 readOnlyPaths:
+  # Safety policy, its loaders, and the client registrations.
+  - ~/.dotfiles/claude/hooks/damage-control/
+  - ~/.dotfiles/claude/settings.json
+  - ~/.dotfiles/claude/settings.local.json
+  - ~/.dotfiles/codex/damage-control.py
+  - ~/.dotfiles/codex/hooks.json
+  - ~/.dotfiles/codex/config.toml
+  - ~/.dotfiles/hermes/
+  - ~/.dotfiles/scripts/damage_control.py
+  - ~/.dotfiles/scripts/render-codex-permissions.py
+  - ~/.dotfiles/scripts/sync-agent-hooks.py
+  - ~/.dotfiles/agent-instructions/
+  - ~/.claude/hooks/damage-control/
+  - ~/.claude/settings.json
+  - ~/.claude/settings.local.json
+  - ~/.codex/hooks.json
+  - ~/.codex/config.toml
+  - ~/.hermes/config.yaml
+
   # ---------------------------------------------------------------------------
   # SYSTEM DIRECTORIES
   # ---------------------------------------------------------------------------
@@ -1306,7 +1326,7 @@ readOnlyPaths:
 # NO-DELETE PATHS - Can read/write/edit, but not delete
 # ---------------------------------------------------------------------------
 # Protect important files from accidental deletion
-# Enforced by: Bash tool only (Edit/Write don't delete files)
+# Enforced by shell and patch adapters on delete and rename operations.
 # Supports glob patterns: *.md, LICENSE*
 noDeletePaths:
   # ---------------------------------------------------------------------------

@@ -4,6 +4,38 @@
   },
   "includeCoAuthoredBy": false,
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --script \"$HOME/.dotfiles/claude/hooks/damage-control/bash-tool-damage-control.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --script \"$HOME/.dotfiles/claude/hooks/damage-control/edit-tool-damage-control.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --script \"$HOME/.dotfiles/claude/hooks/damage-control/write-tool-damage-control.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
@@ -70,5 +102,42 @@
   "skipDangerousModePermissionPrompt": true,
   "remoteControlAtStartup": false,
   "model": "opus[1m]",
-  "feedbackSurveyRate": 0
+  "feedbackSurveyRate": 0,
+  "permissions": {
+    "deny": [
+      "Read(~/.secretstore)",
+      "Read(~/.secretstore/**)",
+      "Read(~/.ssh)",
+      "Read(~/.ssh/**)",
+      "Read(~/.gnupg)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.aws)",
+      "Read(~/.aws/**)",
+      "Read(~/.config/gcloud)",
+      "Read(~/.config/gcloud/**)",
+      "Read(~/.azure)",
+      "Read(~/.azure/**)",
+      "Read(~/.kube)",
+      "Read(~/.kube/**)",
+      "Read(~/.docker)",
+      "Read(~/.docker/**)",
+      "Read(~/.netrc)",
+      "Read(~/.npmrc)",
+      "Read(~/.pypirc)",
+      "Read(~/.git-credentials)",
+      "Read(//etc/shadow)",
+      "Read(//etc/shadow-)",
+      "Read(//etc/master.passwd)",
+      "Read(//etc/spwd.db)",
+      "Read(~/.bitcoin/wallet.dat)",
+      "Read(~/.bitcoin/wallets)",
+      "Read(~/.bitcoin/wallets/**)",
+      "Read(~/.ethereum/keystore)",
+      "Read(~/.ethereum/keystore/**)",
+      "Read(~/.config/gh/hosts.yml)",
+      "Read(~/.vault-token)",
+      "Read(~/.aws/sso/cache)",
+      "Read(~/.aws/sso/cache/**)"
+    ]
+  }
 }

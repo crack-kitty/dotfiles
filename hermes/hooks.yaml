@@ -1,0 +1,9 @@
+hooks:
+  pre_tool_call:
+    - matcher: '^(terminal|read_file|write_file|patch|search_files|execute_code)$'
+      command: "~/.dotfiles/hermes/damage-control.py"
+      timeout: 15
+      fail_closed: true
+  pre_llm_call:
+    - command: "~/.dotfiles/hermes/damage-control.py"
+      timeout: 15

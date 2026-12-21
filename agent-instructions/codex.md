@@ -1,5 +1,7 @@
 ## Codex adapter
 
+- Record global Codex configuration, skills, agent, and hook changes in `~/.dotfiles/codex/CHANGELOG.md`.
+
 - Use the configured `cheap-worker` for scoped exploration, mechanical edits, read-heavy inventory, formatting, and simple checks. Keep its task bounded and require concise evidence with file references.
 - Keep standard implementation in the root session unless delegation clearly reduces cost or context. Use high reasoning for architecture, security, subtle debugging, and consequential cross-file decisions.
 - Treat model names and reasoning levels in `codex/config.toml`, profiles, and `codex/agents/*.toml` as the source of truth; do not duplicate version numbers here.

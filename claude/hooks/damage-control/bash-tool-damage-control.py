@@ -507,9 +507,6 @@ READONLY_GIT_COMMANDS = [
     r'\bgit\s+diff\s+--name',       # Show changed file names only
     r'\bgit\s+log\s+--name',        # Show log with file names only
     r'\bgit\s+rev-parse\b',         # Parse revisions
-    r'\bgit\s+branch\b',            # List/manage branches (without -D)
-    r'\bgit\s+remote\b',            # List remotes
-    r'\bgit\s+config\b',            # Read/write config
     r'\bgit\s+show-ref\b',          # List references
     # git rm --cached only removes from index, not filesystem
     # Must match various flag orderings: git rm --cached, git rm -r --cached, git rm --cached -r
@@ -529,35 +526,28 @@ def is_readonly_git_command(command: str) -> bool:
     Returns:
         True if command is a read-only git info command
     """
-    for pattern in READONLY_GIT_COMMANDS:
-        if re.search(pattern, command, re.IGNORECASE):
-            return True
-    return False
+    command = command.lstrip()
+    if re.search(r"[;&|<>()`$\\\r\n]", command):
+        return False
+    return any(re.match(pattern, command, re.IGNORECASE) for pattern in READONLY_GIT_COMMANDS)
 
 
 # ============================================================================
 # GIT SEMANTIC ANALYSIS
 # ============================================================================
 
-_SSH_CMD_START = re.compile(r'^\s*(?:sudo\s+(?:-u\s+\S+\s+)?)?(?:ssh|scp|sftp)\s')
-
-
 def strip_allowed_identity_args(command: str, allowed_keys: List[str]) -> str:
-    """Remove -i KEY / -o IdentityFile=KEY args for allowlisted keys from an ssh/scp/sftp command.
-
-    Only applies when the command starts with ssh, scp or sftp. Returns the command
-    unchanged otherwise. Callers scan the returned string for zero-access paths.
-    """
-    if not allowed_keys or not _SSH_CMD_START.match(command):
+    """Exclude a literal first SSH identity argument from the path scan."""
+    if not allowed_keys:
         return command
-    result = command
-    end = r'(?![A-Za-z0-9_.\-/])'  # exact key file only: not KEY.pub, not KEY/...
-    for key in allowed_keys:
-        for form in {key, os.path.expanduser(key)}:
-            k = re.escape(form)
-            result = re.sub(r'(?<=\s)-i\s*' + k + end, ' ', result)
-            result = re.sub(r'(?<=\s)-o\s*IdentityFile[=\s]\s*' + k + end, ' ', result, flags=re.IGNORECASE)
-    return result
+    forms = {form for key in allowed_keys for form in (key, os.path.expanduser(key))}
+    alternation = "|".join(re.escape(key) for key in sorted(forms))
+    return re.sub(
+        rf"^([ \t]*(?:ssh|scp|sftp)[ \t]+)-i[ \t]+(?:{alternation})(?=[ \t]|$)",
+        r"\1",
+        command,
+        count=1,
+    )
 
 
 def analyze_git_command(command: str) -> Tuple[bool, str]:
@@ -775,39 +765,14 @@ NO_DELETE_BLOCKED = DELETE_PATTERNS
 # CONFIGURATION LOADING
 # ============================================================================
 
-def get_config_path() -> Path:
-    """Get path to patterns.yaml, checking multiple locations."""
-    # 1. Check project hooks directory (installed location)
-    project_dir = os.environ.get("CLAUDE_PROJECT_DIR")
-    if project_dir:
-        project_config = Path(project_dir) / ".claude" / "hooks" / "damage-control" / "patterns.yaml"
-        if project_config.exists():
-            return project_config
-
-    # 2. Check script's own directory (installed location)
-    script_dir = Path(__file__).parent
-    local_config = script_dir / "patterns.yaml"
-    if local_config.exists():
-        return local_config
-
-    # 3. Check skill root directory (development location)
-    skill_root = script_dir.parent.parent / "patterns.yaml"
-    if skill_root.exists():
-        return skill_root
-
-    return local_config  # Default, even if it doesn't exist
-
-
 def load_config() -> Dict[str, Any]:
-    """Load patterns from YAML config file."""
-    config_path = get_config_path()
-
-    if not config_path.exists():
-        print(f"Warning: Config not found at {config_path}", file=sys.stderr)
-        return {"bashToolPatterns": [], "zeroAccessPaths": [], "readOnlyPaths": [], "noDeletePaths": []}
-
-    with open(config_path, "r") as f:
-        return yaml.safe_load(f) or {}
+    """Load the versioned policy beside this hook."""
+    with Path(__file__).resolve().with_name("patterns.yaml").open(encoding="utf-8") as source:
+        config = yaml.safe_load(source)
+    for field in ('bashToolPatterns', 'zeroAccessPaths', 'readOnlyPaths', 'noDeletePaths', 'identityKeyUseExceptions'):
+        if not isinstance(config[field], list) or not config[field]:
+            raise ValueError("Invalid damage-control policy")
+    return config
 
 
 # ============================================================================
@@ -1218,10 +1183,7 @@ def check_command(command: str, config: Dict[str, Any], context: Optional[str] =
     # ALSO skip for read-only git commands that just query metadata (not file contents)
     if "zeroAccessPaths" not in relaxed_checks and not is_readonly_git_command(unwrapped_cmd):
         # Identity-key use exception: an ssh/scp/sftp command may reference an
-        # allowlisted key ONLY as its identity file (-i KEY / -o IdentityFile=KEY).
-        # Those exact argument occurrences are removed before the zero-access scan;
-        # any other mention of the key (cat, cp, .pub, a second positional arg) is
-        # still scanned and blocked.
+        # allowlisted key as the first -i KEY argument. Scan all remaining arguments.
         zero_access_cmd = strip_allowed_identity_args(unwrapped_cmd, config.get("identityKeyUseExceptions", []))
         for path_obj in compiled_zero_access:
             if path_obj["is_glob"]:
@@ -1234,29 +1196,14 @@ def check_command(command: str, config: Dict[str, Any], context: Optional[str] =
                     except re.error:
                         continue
             else:
-                # Use pre-computed escaped forms for literal paths
-                escaped_expanded = path_obj.get("escaped_expanded", "")
-                escaped_original = path_obj.get("escaped_original", "")
-
-                if escaped_expanded or escaped_original:
-                    original_path = path_obj.get("original", "")
-                    is_directory = original_path.endswith("/")
-
-                    if is_directory:
-                        # Directory path - match any file inside
-                        # No suffix needed since the / already delimits
-                        pattern_expanded = escaped_expanded if escaped_expanded else None
-                        pattern_original = escaped_original if escaped_original else None
-                    else:
-                        # File path - use suffix to prevent partial matches
-                        # This prevents .env from matching .env.example
-                        suffix = r'(?![a-zA-Z0-9_.-])'
-                        pattern_expanded = (escaped_expanded + suffix) if escaped_expanded else None
-                        pattern_original = (escaped_original + suffix) if escaped_original else None
-
-                    if (pattern_expanded and re.search(pattern_expanded, zero_access_cmd)) or \
-                       (pattern_original and re.search(pattern_original, zero_access_cmd)):
-                        return True, False, f"Blocked: zero-access path {path_obj['original']} (no operations allowed)", "zero_access_literal", was_unwrapped, False
+                original = path_obj["original"]
+                forms = [original, path_obj["expanded"]]
+                if original.startswith("~/"):
+                    forms.extend(("$HOME" + original[1:], "${HOME}" + original[1:]))
+                # Also match the directory itself, while excluding lookalike names.
+                suffix = r"(?![a-zA-Z0-9_.-])"
+                if any(re.search(re.escape(form.rstrip("/")) + suffix, zero_access_cmd) for form in forms):
+                    return True, False, f"Blocked: zero-access path {original} (no operations allowed)", "zero_access_literal", was_unwrapped, False
 
     # 3. Check for modifications to read-only paths (reads allowed)
     # Skip only if explicitly relaxed in context
@@ -1287,7 +1234,11 @@ def main() -> None:
         sys.exit(0)
 
     # Get compiled configuration (uses module-level cache)
-    config = get_compiled_config()
+    try:
+        config = get_compiled_config()
+    except (OSError, TypeError, ValueError, KeyError, yaml.YAMLError):
+        print("SECURITY: Could not load the shared damage-control policy.", file=sys.stderr)
+        sys.exit(2)
 
     # Read hook input from stdin
     try:
@@ -1353,7 +1304,6 @@ def main() -> None:
 
     if is_blocked:
         print(f"SECURITY: {reason}", file=sys.stderr)
-        print(f"Command: {command[:100]}{'...' if len(command) > 100 else ''}", file=sys.stderr)
         sys.exit(2)
     elif should_ask:
         # Output JSON to trigger confirmation dialog

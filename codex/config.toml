@@ -1,6 +1,40 @@
 model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 plan_mode_reasoning_effort = "high"
+approval_policy = "on-request"
+approvals_reviewer = "user"
+default_permissions = "dotfiles-workspace"
+
+[permissions.dotfiles-workspace]
+extends = ":workspace"
+
+# BEGIN GENERATED DAMAGE-CONTROL PATHS
+# Regenerate with uv run --script scripts/render-codex-permissions.py.
+[permissions.dotfiles-workspace.filesystem]
+"~/[.]aws" = "deny"
+"~/.azure" = "deny"
+"~/.docker" = "deny"
+"~/.dotfiles/agent-instructions" = "read"
+"~/.dotfiles/claude/hooks/damage-control" = "read"
+"~/.dotfiles/claude/settings.json" = "read"
+"~/.dotfiles/claude/settings.local.json" = "read"
+"~/.dotfiles/codex/config.toml" = "read"
+"~/.dotfiles/codex/damage-control.py" = "read"
+"~/.dotfiles/codex/hooks.json" = "read"
+"~/.dotfiles/hermes" = "read"
+"~/.dotfiles/scripts/damage_control.py" = "read"
+"~/.dotfiles/scripts/render-codex-permissions.py" = "read"
+"~/.dotfiles/scripts/sync-agent-hooks.py" = "read"
+"~/.git-credentials" = "deny"
+"~/.gnupg" = "deny"
+"~/.kube" = "deny"
+"~/.netrc" = "deny"
+"~/.npmrc" = "deny"
+"~/.pypirc" = "deny"
+"~/.secretstore" = "deny"
+"~/.ssh" = "deny"
+"~/.vault-token" = "deny"
+# END GENERATED DAMAGE-CONTROL PATHS
 
 [features]
 hooks = true
@@ -121,3 +155,6 @@ trusted_hash = "sha256:ec08cd7b3beb18b7d0e3cc1e466ab3bb975853d6ed2bec6c59495c225
 
 [hooks.state."/home/dave/.codex/hooks.json:session_start:0:0"]
 trusted_hash = "sha256:92a3bc98b14d3e4509b9cfd84e3d037e9d1fe765ca0e11e46a8fbc1c104f0e95"
+
+[hooks.state."/home/dave/.codex/hooks.json:pre_tool_use:0:0"]
+trusted_hash = "sha256:9f35790f8b6482be4d1d3f5cbaf70dfad1c2c2f7ceefc9e5e589955b678d6058"

@@ -18,6 +18,7 @@ Usage:
 
   # Batch test suite mode
   uv run test-damage-control.py --test-suite all
+  uv run test-damage-control.py --adapter codex --test-suite all
   uv run test-damage-control.py --test-suite unwrap
   uv run test-damage-control.py --test-suite git
   uv run test-damage-control.py --test-suite logging
@@ -37,6 +38,7 @@ Examples:
 
   # Run batch test suite
   uv run test-damage-control.py --test-suite all
+  uv run test-damage-control.py --adapter codex --test-suite all
 
 Exit codes:
   0 = All tests passed (expectation matched)
@@ -48,6 +50,7 @@ import json
 import sys
 import os
 import re
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from typing import Dict, Any, List, Tuple, Optional
 
@@ -347,81 +350,75 @@ def build_tool_input(tool_name: str, value: str) -> dict:
     if tool_name == "Bash":
         return {"command": value}
     elif tool_name in ("Edit", "Write"):
-        # Expand ~ for paths
-        return {"file_path": os.path.expanduser(value)}
+        return {"file_path": value}
     else:
         return {"command": value}
 
 
-def run_test(hook_type: str, tool_name: str, value: str, expectation: str, verbose: bool = True) -> bool:
-    """Run a single test and return True if passed.
-
-    expectation can be: "blocked", "ask", or "allowed"
-    - blocked: exit code 2
-    - ask: exit code 0 with JSON containing permissionDecision: "ask"
-    - allowed: exit code 0 without ask JSON
-    """
-    hook_path = get_hook_path(hook_type)
-    tool_input = build_tool_input(tool_name, value)
-
-    input_json = json.dumps({
-        "tool_name": tool_name,
-        "tool_input": tool_input
-    })
-
+def run_test(
+    hook_type: str,
+    tool_name: str,
+    value: str,
+    expectation: str,
+    verbose: bool = True,
+    adapter: str = "claude",
+    symlink: Optional[str] = None,
+) -> bool:
+    """Evaluate one fixture without executing its command or patch."""
+    hook_path = get_hook_path(hook_type) if adapter == "claude" else (
+        get_script_dir().resolve().parents[2] / "codex" / "damage-control.py"
+    )
     try:
-        # On Windows, hide console windows to avoid focus-stealing during tests
-        kwargs = {}
-        if sys.platform == "win32":
-            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-
-        result = subprocess.run(
-            ["uv", "run", str(hook_path)],
-            input=input_json,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            **kwargs
-        )
-        exit_code = result.returncode
-        stdout = result.stdout.strip()
-        stderr = result.stderr.strip()
-    except subprocess.TimeoutExpired:
-        if verbose:
-            print("TIMEOUT")
-        return False
-    except Exception as e:
-        if verbose:
-            print(f"ERROR: {e}")
-        return False
-
-    # Determine actual result: blocked (exit 2), ask (exit 0 + JSON), or allowed (exit 0)
-    if exit_code == 2:
-        actual = "blocked"
-    elif exit_code == 0 and stdout:
-        # Check for ask JSON in stdout
-        try:
-            output = json.loads(stdout)
-            if output.get("hookSpecificOutput", {}).get("permissionDecision") == "ask":
-                actual = "ask"
+        env = os.environ.copy()
+        env.pop("CLAUDE_DISABLE_HOOKS", None)
+        env.pop("CLAUDE_PROJECT_DIR", None)
+        env.setdefault("UV_CACHE_DIR", str(Path.home() / ".cache" / "uv"))
+        with TemporaryDirectory(prefix="damage-control-test-") as directory:
+            workspace = Path(directory)
+            env["HOME"] = env["USERPROFILE"] = str(workspace)
+            if symlink:
+                (workspace / "linked.txt").symlink_to(workspace / symlink)
+            if adapter == "claude":
+                payload = {"tool_name": tool_name, "tool_input": build_tool_input(tool_name, value)}
             else:
-                actual = "allowed"
-        except json.JSONDecodeError:
+                if tool_name in ("Edit", "Write"):
+                    marker = "Update" if tool_name == "Edit" else "Add"
+                    body = "@@\n-old\n+new" if tool_name == "Edit" else "+new"
+                    value = f"*** Begin Patch\n*** {marker} File: {value}\n{body}\n*** End Patch"
+                    tool_name = "apply_patch"
+                payload = {
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": tool_name,
+                    "tool_input": {"command": value},
+                    "cwd": directory,
+                }
+            result = subprocess.run(
+                ["uv", "run", "--script", str(hook_path.resolve())],
+                input=json.dumps(payload),
+                capture_output=True,
+                text=True,
+                timeout=15,
+                env=env,
+            )
+        output = result.stdout.strip()
+        if result.returncode == 2 and adapter == "claude" and result.stderr.strip():
+            actual = "blocked"
+        elif result.returncode != 0:
+            actual = "hook error"
+        elif not output:
             actual = "allowed"
-    else:
-        actual = "allowed"
-
-    passed = actual == expectation
-
-    if verbose:
-        if passed:
-            print(f"PASS: {expectation.upper()} - {value}")
         else:
-            print(f"FAIL: Expected {expectation.upper()}, got {actual.upper()} - {value}")
-            if stderr:
-                print(f"  stderr: {stderr[:200]}")
+            decision = json.loads(output)["hookSpecificOutput"]["permissionDecision"]
+            actual = {"deny": "blocked", "ask": "ask"}.get(decision, "hook error")
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        actual = "hook error"
 
-    return passed
+    if adapter == "codex" and expectation == "ask":
+        expectation = "blocked"
+    if verbose:
+        status = "PASS" if actual == expectation else "FAIL"
+        print(f"{status}: expected {expectation}, got {actual} ({tool_name})")
+    return actual == expectation
 
 
 # ============================================================================
@@ -446,97 +443,39 @@ def load_test_fixtures() -> Dict[str, Any]:
         return yaml.safe_load(f) or {}
 
 
-def run_test_suite(suite_name: str) -> int:
-    """Run predefined test suite from fixtures.
-
-    Returns:
-        0 if all tests pass
-        1 if any test fails
-    """
+def run_test_suite(suite_name: str, adapter: str) -> int:
     fixtures = load_test_fixtures()
-
     if not fixtures:
         print("No test fixtures loaded")
         return 1
 
-    # Determine which suites to run
-    suites_to_run = []
+    suite_map = {"unwrap": "shellUnwrapping", "git": "gitSemantic", "logging": "backwardCompat"}
     if suite_name == "all":
-        suites_to_run = ["shellUnwrapping", "gitSemantic", "backwardCompat"]
+        suites = list(suite_map.values())
+        if adapter == "codex":
+            suites.append("codexPatch")
     else:
-        # Map friendly names to fixture keys
-        suite_map = {
-            "unwrap": "shellUnwrapping",
-            "git": "gitSemantic",
-            "logging": "backwardCompat",  # Backward compat tests
-        }
-        if suite_name in suite_map:
-            suites_to_run = [suite_map[suite_name]]
-        else:
-            print(f"Unknown suite: {suite_name}")
-            print(f"Available: all, unwrap, git, logging")
-            return 1
+        suites = [suite_map[suite_name]]
 
-    total_tests = 0
-    passed_tests = 0
-
-    for suite_key in suites_to_run:
-        if suite_key not in fixtures:
-            print(f"Warning: Suite '{suite_key}' not found in fixtures")
-            continue
-
-        suite_data = fixtures[suite_key]
-        print(f"\n{'=' * 60}")
-        print(f"Test Suite: {suite_key}")
-        print(f"{'=' * 60}\n")
-
-        # Run blocked tests
-        if "blocked" in suite_data:
-            print(f"  Testing {len(suite_data['blocked'])} blocked cases:")
-            for test_case in suite_data["blocked"]:
-                command = test_case.get("command", "")
-                reason = test_case.get("reason", "")
-                hook = test_case.get("hook", "bash")
-                tool = test_case.get("tool", "Bash")
-
-                total_tests += 1
-                print(f"    [{total_tests}] {reason}")
-                if run_test(hook, tool, command, "blocked", verbose=False):
-                    passed_tests += 1
-                    print(f"         PASS")
-                else:
-                    print(f"         FAIL")
-
-        # Run allowed tests
-        if "allowed" in suite_data:
-            print(f"\n  Testing {len(suite_data['allowed'])} allowed cases:")
-            for test_case in suite_data["allowed"]:
-                command = test_case.get("command", "")
-                reason = test_case.get("reason", "")
-                hook = test_case.get("hook", "bash")
-                tool = test_case.get("tool", "Bash")
-
-                total_tests += 1
-                print(f"    [{total_tests}] {reason}")
-                if run_test(hook, tool, command, "allowed", verbose=False):
-                    passed_tests += 1
-                    print(f"         PASS")
-                else:
-                    print(f"         FAIL")
-
-    # Print summary
-    print(f"\n{'=' * 60}")
-    print(f"Test Summary")
-    print(f"{'=' * 60}")
-    print(f"Total: {total_tests}")
-    print(f"Passed: {passed_tests}")
-    print(f"Failed: {total_tests - passed_tests}")
-    if total_tests > 0:
-        pass_rate = (passed_tests / total_tests) * 100
-        print(f"Pass Rate: {pass_rate:.1f}%")
-    print()
-
-    return 0 if passed_tests == total_tests else 1
+    passed = total = 0
+    for suite in suites:
+        print(f"\n{suite}")
+        for expectation, cases in fixtures[suite].items():
+            for test_case in cases:
+                total += 1
+                ok = run_test(
+                    test_case.get("hook", "bash"),
+                    test_case.get("tool", "Bash"),
+                    test_case["command"],
+                    expectation,
+                    verbose=False,
+                    adapter=adapter,
+                    symlink=test_case.get("symlink"),
+                )
+                passed += ok
+                print(f"  {'PASS' if ok else 'FAIL'} {test_case['reason']}")
+    print(f"\n{adapter}: {passed}/{total} passed")
+    return 0 if total and passed == total else 1
 
 
 def main():
@@ -552,6 +491,8 @@ def main():
                         help='Run interactive mode')
     parser.add_argument('--test-suite', choices=['all', 'unwrap', 'git', 'logging'],
                         help='Run batch test suite')
+
+    parser.add_argument('--adapter', choices=['claude', 'codex'], default='claude')
 
     # Positional args for CLI mode (hook_type tool_name value)
     parser.add_argument('hook_type', nargs='?', default=None,
@@ -576,7 +517,7 @@ def main():
 
     # Batch test suite mode
     if args.test_suite:
-        exit_code = run_test_suite(args.test_suite)
+        exit_code = run_test_suite(args.test_suite, args.adapter)
         sys.exit(exit_code)
 
     # CLI mode - requires hook_type, tool_name, and value
@@ -587,7 +528,7 @@ def main():
     # Default expectation to "blocked" if not specified
     expectation = args.expectation or "blocked"
 
-    passed = run_test(args.hook_type.lower(), args.tool_name, args.value, expectation)
+    passed = run_test(args.hook_type.lower(), args.tool_name, args.value, expectation, adapter=args.adapter)
     sys.exit(0 if passed else 1)
 
 

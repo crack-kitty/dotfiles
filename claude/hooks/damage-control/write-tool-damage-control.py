@@ -148,6 +148,8 @@ def match_path(file_path: str, pattern: str) -> bool:
             return True
         return False
     else:
+        if "/" not in pattern and os.path.basename(expanded_normalized) == pattern:
+            return True
         # Exact match or directory prefix matching
         # .env should NOT match .env.example (different files)
         # ~/.ssh/ SHOULD match ~/.ssh/id_rsa (directory contains file)
@@ -162,39 +164,13 @@ def match_path(file_path: str, pattern: str) -> bool:
         return False
 
 
-def get_config_path() -> Path:
-    """Get path to patterns.yaml, checking multiple locations."""
-    # 1. Check project hooks directory (installed location)
-    project_dir = os.environ.get("CLAUDE_PROJECT_DIR")
-    if project_dir:
-        project_config = Path(project_dir) / ".claude" / "hooks" / "damage-control" / "patterns.yaml"
-        if project_config.exists():
-            return project_config
-
-    # 2. Check script's own directory (installed location)
-    script_dir = Path(__file__).parent
-    local_config = script_dir / "patterns.yaml"
-    if local_config.exists():
-        return local_config
-
-    # 3. Check skill root directory (development location)
-    skill_root = script_dir.parent.parent / "patterns.yaml"
-    if skill_root.exists():
-        return skill_root
-
-    return local_config  # Default, even if it doesn't exist
-
-
 def load_config() -> Dict[str, Any]:
-    """Load config from YAML."""
-    config_path = get_config_path()
-
-    if not config_path.exists():
-        return {"zeroAccessPaths": [], "readOnlyPaths": []}
-
-    with open(config_path, "r") as f:
-        config = yaml.safe_load(f) or {}
-
+    """Load the versioned policy beside this hook."""
+    with Path(__file__).resolve().with_name("patterns.yaml").open(encoding="utf-8") as source:
+        config = yaml.safe_load(source)
+    for field in ("zeroAccessPaths", "readOnlyPaths"):
+        if not isinstance(config[field], list) or not config[field]:
+            raise ValueError("Invalid damage-control policy")
     return config
 
 
@@ -258,7 +234,11 @@ def check_path(file_path: str, config: Dict[str, Any], context: Optional[str] = 
 
 
 def main() -> None:
-    config = load_config()
+    try:
+        config = load_config()
+    except (OSError, TypeError, ValueError, KeyError, yaml.YAMLError):
+        print("SECURITY: Could not load the shared damage-control policy.", file=sys.stderr)
+        sys.exit(2)
 
     try:
         input_data = json.load(sys.stdin)
