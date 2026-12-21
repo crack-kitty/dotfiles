@@ -8,10 +8,24 @@ shellUnwrapping:
       command: ls ~/.secretstore
     - reason: A second protected read after an approved identity argument is denied
       command: ssh -i ~/.ssh/aibot_ed25519 -G -F /dev/null aibot@fixture; cat ~/.ssh/damage-control-canary
+    - reason: Granting agent secrets is Dave's terminal action
+      command: agent-secret grant lubelogger LUBELOGGER_API_KEY
+    - reason: Sealing the master store is Dave's terminal action, even wrapped
+      command: bash -lc 'python3 ~/.dotfiles/scripts/agent_secret.py seal'
+    - reason: Agents cannot rewrite the secret tool
+      command: sed -i s/a/b/ ~/.dotfiles/scripts/agent_secret.py
+    - reason: Agents cannot rewrite the commit scanner hooks
+      command: echo exit 0 > ~/.dotfiles/githooks/pre-commit
   ask:
     - reason: Recursive removal requires confirmation under Claude
       command: rm -rf ./fixture
   allowed:
+    - reason: Agents may list granted agent secrets
+      command: agent-secret list
+    - reason: Agents may run a command with granted secrets, even one using set
+      command: agent-secret run lubelogger -- sh -c 'set -e; printf ok'
+    - reason: Agents may run the scanner
+      command: pii-scan --redact notes.txt
     - reason: A wrapped ordinary command passes
       command: bash -lc 'printf hello'
     - reason: The configured identity argument passes on an SSH configuration query

@@ -118,6 +118,11 @@ bashToolPatterns:
     reason: changing core.hooksPath disables the secret/PII scan hooks.
     never_relaxed: true
 
+  # Master-store administration is Dave's, in his own terminal with his passphrase.
+  # Agents use `agent-secret list` and `agent-secret run`.
+  - pattern: '\bagent[-_]secret(?:\.py)?\s+(?:grant|set|revoke|seal|unseal|names)\b'
+    reason: agent-secret grant/set/revoke/seal/unseal/names are for Dave in his terminal. Use agent-secret list and agent-secret run; ask Dave to grant a missing key.
+
   # --force is hard blocked, --force-with-lease asks for confirmation
   - pattern: '\bgit\s+push\s+.*--force(?!-with-lease)'
     reason: git push --force (use --force-with-lease for safer alternative)
@@ -1240,6 +1245,13 @@ readOnlyPaths:
   - ~/.dotfiles/scripts/damage_control.py
   - ~/.dotfiles/scripts/render-codex-permissions.py
   - ~/.dotfiles/scripts/sync-agent-hooks.py
+  # Secret tooling and the scans that guard commits, pushes, and OpenBrain.
+  - ~/.dotfiles/scripts/agent_secret.py
+  - ~/.dotfiles/scripts/pii_scan.py
+  - ~/.dotfiles/githooks/
+  - ~/.dotfiles/claude/hooks/compact-to-openbrain.sh
+  - ~/.local/bin/agent-secret
+  - ~/.local/bin/pii-scan
   - ~/.dotfiles/agent-instructions/
   - ~/.claude/hooks/damage-control/
   - ~/.claude/settings.json
