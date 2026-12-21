@@ -1,3 +1,19 @@
+## 2026-12-21: Two-tier secrets that agents can actually use
+
+**Added:** `scripts/agent_secret.py` (`~/.local/bin/agent-secret`, linked by install.conf.yaml, which also creates `~/.config/agent-secrets/` mode 700). Agents run `agent-secret list` and `agent-secret run SERVICE -- CMD`; Dave runs `grant`, `set`, `revoke`, `seal`, `unseal`, and `names` in his own terminal. `seal` encrypts the master store's `secrets.env` with gpg (AES256, throwaway gpg home, no cached passphrase), shreds the plain copy, and offers to seal any other store file the scanner flags. `grant` only works on a sealed store, so it always needs Dave's passphrase.
+
+**Changed:** `scripts/pii_scan.py` flags the exact value of every granted key (and `~/.config/codex/env`), so none can reach a commit, a push, or a compaction summary. Damage control hard-blocks the admin subcommands for agents (`never_relaxed`), with fixtures. The shared policy describes both tiers for Claude Code, Codex, and Hermes.
+
+**Restored:** `hooks/settings-guard.sh` reverts uncommitted `settings.json` drift again (it had been changed to report only), per Dave's standing rule.
+
+**Why:** blocking the whole master store also blocked keys made for agents, such as the LubeLogger API key. Passwordless sudo means file ownership cannot keep a secret from an agent running as Dave, so the master store is protected by encryption, not permissions.
+
+## 2026-12-20
+
+- Tracked the damage-control hook registration in `settings.json` and migrated older local registrations. The same policy now supplies Claude Code, Codex, and Hermes.
+- Added zero-access protection for `~/.secretstore/`, generated native Read denies for fixed paths, and limited the shared SSH exception to the exact approved `-i` argument.
+- Updated `hooks/settings-guard.sh` to report settings drift without restoring the file over working-tree edits.
+
 ## 2026-12-18: Compaction hook names the entry a duplicate matched
 
 **Fixed:** `hooks/compact-to-openbrain.sh` read the duplicate's id from the wrong field (`id` instead of OpenBrain's `ref_id`), so the log said "matches None". The first real `/compact` exposed it, together with a server-side problem: OpenBrain's duplicate check treated parts of the same summary as duplicates of each other because they share a headline. That part is fixed in the OpenBrain server, which now exempts "part N of M" siblings from the duplicate check.

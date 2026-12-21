@@ -18,6 +18,11 @@
     - ~/.agents/skills
     - ~/.config/herdr
 
+# Agent-granted secrets (agent-secret); never in git
+- create:
+    ~/.config/agent-secrets:
+      mode: 0700
+
 # Vendor skills (submodules) — init before symlinks resolve
 - shell:
     - command: git -C ~/.dotfiles submodule update --init --recursive
@@ -60,9 +65,19 @@
     ~/.local/bin/pii-scan:
       path: scripts/pii_scan.py
       create: true
+    # Two-tier secrets: agents use `agent-secret list/run`; Dave grants keys
+    ~/.local/bin/agent-secret:
+      path: scripts/agent_secret.py
+      create: true
     # Agent files must be regular files; Codex refuses final-component symlinks.
     ~/.codex/agents: codex/agents
     ~/.config/herdr/config.toml: herdr/config.toml
+
+- shell:
+    - command: uv run --script scripts/render-codex-permissions.py --check
+      description: Verify generated agent permissions match shared damage control
+    - command: uv run --script scripts/sync-agent-hooks.py
+      description: Install shared Claude Code and Hermes hook registrations
 
 # Codex CLI for the codex@openai-codex Claude Code plugin
 - shell:

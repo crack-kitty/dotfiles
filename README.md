@@ -49,6 +49,14 @@ Codex runtime paths.
   pushed; `.github/workflows/secret-scan.yml` re-runs both on GitHub for every
   push. Exact non-sensitive values go in `.pii-allow`. Tests:
   `python3 scripts/test_pii_scan.py`.
+- Secrets have two tiers. `~/.secretstore/` is the human-only master store,
+  encrypted with `agent-secret seal`; the hooks block agents from it.
+  `scripts/agent_secret.py` (linked to `~/.local/bin/agent-secret`) copies the
+  keys Dave approves into `~/.config/agent-secrets/<service>.env`, which every
+  agent uses through `agent-secret run <service> -- <command>`. Granting,
+  sealing, and revoking need Dave's terminal and passphrase. `pii-scan` treats
+  every granted value as a finding, so none can be committed or saved to
+  OpenBrain.
 - `openskills` is a private submodule. Keep private package source there; the
   public repository stores only the submodule pointer and integration wiring.
 - Generated Claude runtime state (sessions, cache, debug logs, tasks, telemetry,

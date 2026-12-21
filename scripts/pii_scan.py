@@ -4,7 +4,9 @@
 Complements gitleaks, which only knows vendor token formats. Rules cover
 emails, phone numbers, SSNs, Luhn-valid card numbers, street addresses, dates
 of birth, private key blocks, credentials inside URLs, bearer tokens, JWTs,
-password/secret/token/key values, and unlabeled high-entropy strings.
+password/secret/token/key values, unlabeled high-entropy strings, and the
+exact values of keys granted to agents (~/.config/agent-secrets/*.env and
+~/.config/codex/env), however ordinary they look.
 
 Shared by every agent (Claude Code, Codex, Hermes) and by the dotfiles git
 hooks. Standard library only.
@@ -73,7 +75,7 @@ PLACEHOLDER = re.compile(r"\[REDACTED:[a-z-]+\]")
 # credential values that are references, not secrets: $VAR, ${VAR}, <placeholder>,
 # {{template}}, %(name)s, obj.attr / call() / index[...] in code, *** / xxx masks
 REFERENCE_VALUE = re.compile(
-    r"^(?:\$\{?[A-Za-z_]|\$\(|<[^>]*>?$|\{\{|%\(|\*{3,}|x{3,}$|X{3,}$|\.{3}|"
+    r"^(?:\$\{?[A-Za-z_]|\$\(|<[^>]*>?$|\{\{|\{[A-Za-z_][\w.]*(?:\}|$)|%\(|\*{3,}|x{3,}$|X{3,}$|\.{3}|"
     r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+(?:\(|\[|$)|"
     r"[A-Za-z_][A-Za-z0-9_]*(?:\(|\[))"
 )
@@ -109,9 +111,61 @@ def _looks_random(token):
     return _entropy(token) >= 3.8
 
 
+_KNOWN = None
+
+
+def known_secret_values():
+    """Exact values of secrets agents hold on this machine (never printed).
+
+    The real home directory comes from the password database, so an agent cannot
+    hide granted values by changing HOME; environment overrides only add places.
+    """
+    global _KNOWN
+    if _KNOWN is None:
+        homes = {os.environ.get("HOME") or ""}
+        try:
+            import pwd
+            homes.add(pwd.getpwuid(os.getuid()).pw_dir)
+        except (ImportError, KeyError):
+            pass
+        dirs = {os.path.join(h, ".config", "agent-secrets") for h in homes if h}
+        if os.environ.get("AGENT_SECRETS_DIR"):
+            dirs.add(os.environ["AGENT_SECRETS_DIR"])
+        files = sorted({os.path.join(h, ".config", "codex", "env") for h in homes if h})
+        for base in sorted(dirs):
+            if os.path.isdir(base):
+                files += sorted(os.path.join(base, f) for f in os.listdir(base) if f.endswith(".env"))
+        values = set()
+        for path in files:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    lines = fh.read().split("\n")
+            except OSError:
+                continue
+            for line in lines:
+                line = line.rstrip("\r").lstrip()
+                if line.startswith("export "):
+                    line = line[7:]
+                if "=" not in line or line.startswith("#"):
+                    continue
+                raw = line.split("=", 1)[1]
+                for value in (raw, raw.strip(), raw.strip().strip("'\"")):
+                    if len(value) >= 8 and "\ufffd" not in value:
+                        values.add(value)
+        _KNOWN = sorted(values, key=len, reverse=True)
+    return _KNOWN
+
+
 def find(text, allow=frozenset()):
     """Return [(start, end, label)] for every finding, overlaps merged."""
     spans = []
+    for value in known_secret_values():
+        if value in allow:
+            continue
+        start = text.find(value)
+        while start != -1:
+            spans.append((start, start + len(value), "agent-secret"))
+            start = text.find(value, start + 1)
     for label, rx, group in RULES:
         for m in rx.finditer(text):
             g = group if m.lastindex and group else 0
